@@ -46,7 +46,12 @@ class Adding(unittest.TestCase):
         self.assertEqual(self.put(lib, trig(words="Down"), {1, 8}, 8), "again"); self.assertEqual((lib[0]["t"]["words"], lib[0]["issues"], len(lib)), ("Down", [1, 8], 2))
         self.put(lib, trig(words="Down"), {7}, 7); self.assertEqual(self.put(lib, trig(words="Low"), {1, 8}, 8), "words", "others agreed to these words"); self.assertEqual(lib[0]["t"]["words"], "Down")
         lib = [{"t": L.trigger_of(trig()), "at": "2026-12-01"}]; self.assertEqual(self.put(copy.deepcopy(lib), trig(words="x1"), {3}, 3), "words"); self.assertEqual(self.put(lib, trig(words="x1"), {0, 3}, 3), "again", "what was there at first is the owner's")
-        lib = [{"t": L.trigger_of(trig()), "at": "2026-12-01"}]; self.put(lib, trig(), {3}, 3); self.assertEqual((self.put(lib, trig(), {0, 4}, 4), lib[0]["people"]), ("nothing", 2), "and stays so when others confirm it")
+        lib = [{"t": L.trigger_of(trig()), "at": "2026-12-01"}]; self.put(lib, trig(), {3}, 3); self.assertEqual((self.put(lib, trig(), {0, 4}, 4), lib[0]["people"]), ("name", 2), "and stays so when others confirm it")
+
+
+    def test_a_nickname_later(self):
+        lib = []; self.put(lib, trig(), {1}, 1, nick=""); self.assertNotIn("by", lib[0]); self.assertEqual(self.put(lib, trig(), {5}, 5, nick="Marrow"), "confirms"); self.assertEqual(self.put(lib, trig(), {5, 6}, 6, nick="Marrow"), "nothing"); self.assertNotIn("by", lib[0], "only who sent it first")
+        self.assertEqual(self.put(lib, trig(), {1, 7}, 7, nick="Rowan"), "name"); self.assertEqual((lib[0]["by"], lib[0]["people"], len(lib)), ("Rowan", 2, 1)); self.assertEqual(self.put(lib, trig(), {1, 7}, 7, nick="Rowan"), "nothing"); self.assertEqual(self.put(lib, trig(), {1, 7}, 7, nick=""), "nothing"); self.assertEqual(lib[0]["by"], "Rowan", "an empty one takes nothing away")
 
 
 class Showing(unittest.TestCase):

@@ -158,7 +158,7 @@ def told(t):
     return f(t["words"]), f(t.get("voice") or t["words"]), t.get("show", True), t.get("say", True), t.get("timer", False), json.dumps([t.get("whom"), t.get("play")])
 
 def put(lib, r, nick, mine, issue, today):
-    """Puts one into the list, and says what that means: "new", "words", "again", "confirms", "nothing".
+    """Puts one into the list, and says what that means: "new", "words", "again", "confirms", "name", "nothing".
 
     `mine`: the numbers of the issues this person has sent in. 0 stands for what was there from the beginning, which is the owner's. Nobody can count twice, and only the person who wrote
     the words can change them. A nickname alone proves nothing: anybody can type it.
@@ -170,7 +170,10 @@ def put(lib, r, nick, mine, issue, today):
     for x in alike:
         if told(x["t"]) == told(r["t"]) and (x.get("secs"), x.get("every")) == (r.get("secs"), r.get("every")):
             x["at"] = today
-            if own(x): return "nothing", x
+            if own(x):
+                # Whoever sent it first may say later what to call them. Somebody who only confirmed it may not.
+                if nick and nick != x.get("by") and (x.get("issues") or [0])[0] in mine: x["by"] = nick; return "name", x
+                return "nothing", x
             x["people"] = x.get("people", 1) + 1; x["issues"] = [*(x.get("issues") or [0]), issue]; return "confirms", x
     # Words that others agreed to are theirs too: then the new ones stand beside them.
     old = next((x for x in alike if own(x) and x.get("people", 1) == 1), None)
@@ -229,7 +232,7 @@ def careful(r, known=frozenset()):
     if w["kind"] in ("chat", "line") and len(re.sub(r"\\.|[\W_]", "", w["text"])) < 4: out.append("It listens for very little, so it may go off all the time")
     return out
 
-NEWS = {"new": "New", "words": "There already, with other words", "again": "A change of one of your own", "confirms": "There already, this confirms it", "nothing": "There already, from you"}
+NEWS = {"new": "New", "words": "There already, with other words", "again": "A change of one of your own", "confirms": "There already, this confirms it", "name": "There already, from you. Now with your nickname", "nothing": "There already, from you"}
 
 def report(lib, code_, nick, got, mine, issue, today):
     """The comment under the issue."""
