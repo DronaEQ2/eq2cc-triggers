@@ -1,0 +1,36 @@
+# Looks at triggers that are sent in as an issue, and adds them once the owner writes "add" under it. See tools/library.py.
+name: Library
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created]
+  push:
+  pull_request:
+permissions: {}
+jobs:
+  look:
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, issues: write }
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -I tools/library.py look
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+  add:
+    # The program checks once more who wrote it.
+    if: github.event_name == 'issue_comment' && !github.event.issue.pull_request && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    permissions: { contents: write, issues: write }
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -I tools/library.py add
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+  test:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -I tools/library.py file library.json
+      - run: python3 -I tests/test_library.py
