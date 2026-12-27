@@ -2,6 +2,8 @@
 
 The library of triggers for [EQ2 Combat Companion](https://github.com/DronaEQ2/eq2cc), a damage meter for EverQuest II. Players send in what warns them of a boss or counts down a buff, and everybody can pick from it.
 
+**[See all triggers](TRIGGERS.md)**, by class and by zone. You need no account to read them.
+
 ## Use them
 
 1. In eq2cc, click the bell and open the tab **Library**.
@@ -45,7 +47,7 @@ If they should be able to send in too, copy the files of this project into yours
 - Under each issue with triggers, the program writes what is in it, in words. Read all of it: the program finds what is broken, but not what is rude, and only some names.
 - Write `add` as a comment to put all of it in, or `add 1 3` for only those numbers. It then closes the issue. This works on a phone too.
 - If the text was changed after the list was written, nothing is added, and there is a new list to look at.
-- To take one out, delete its line in [library.json](library.json). Each trigger is one line, and the last one has no comma behind it.
+- To take one out, delete its line in [library.json](library.json). Each trigger is one line, and the last one has no comma behind it. The page [TRIGGERS.md](TRIGGERS.md) follows by itself, so never change that one.
 - The program is [tools/library.py](tools/library.py). It never runs anything that was sent in. Try it with `python tests/test_library.py`.
 
 EverQuest II belongs to Daybreak Game Company. This project has nothing to do with them.

@@ -1,10 +1,11 @@
 """Looks at triggers that somebody sent in as an issue, and puts them into library.json once the owner says so.
 
     python tools/library.py file library.json     is every trigger in it one that eq2cc can use?
+    python tools/library.py page                  writes TRIGGERS.md, the library as a page to read, and uploads it if it is another one
     python tools/library.py look                  a new or changed issue: write what is in it, in words
     python tools/library.py add                   a comment "add" or "add 1 3": put them in and close the issue
 
-`look` and `add` run on GitHub (.github/workflows/library.yml) and read the event from there. Everything in an issue
+`page`, `look` and `add` run on GitHub (.github/workflows/library.yml) and read the event from there. Everything in an issue
 comes from strangers: it is only ever read as data, never run, and only shown inside code marks.
 """
 import base64, copy, datetime, hashlib, json, os, re, subprocess, sys, unicodedata, urllib.parse, urllib.request, zlib
@@ -252,6 +253,90 @@ def report(lib, code_, nick, got, mine, issue, today):
     return "\n".join(out)
 
 
+# ---- The page for people: TRIGGERS.md ----
+
+PLAIN = re.compile(r"(?:[^\W_]|[ ,.!?'’()\[\]–-]|:(?= |$))+")
+
+def show(s):
+    """A text of a stranger in a table. As it is, if there is nothing in it that means something to GitHub, otherwise inside code marks."""
+    s = s.replace(SOMEBODY, "somebody").replace(BOSS, "the boss")
+    if PLAIN.fullmatch(s) and "](" not in s and "www." not in s.lower(): return s[:1].upper() + s[1:] if s.startswith("the boss") else s
+    # A | would end the cell, and one with a \ before it even inside code marks.
+    return code(s) if "|" not in s else "<code>" + re.sub(r"[^\w ]|_", lambda m: f"&#{ord(m[0])};", s) + "</code>"
+
+def quoted(s): v = show(s); return v if v[0] in "`<" else f"“{v}”"
+
+def simple(pattern):
+    """What a pattern says in plain text, or None if it says more than that."""
+    s = re.sub(r"^\^|(?<!\\)\$$", "", pattern); rest = re.sub(r"\\[^\w\s]", "", s)
+    return None if re.search(r"[\\^$.|?*+()\[\]{}]", rest) else re.sub(r"\\([^\w\s])", r"\1", s)
+
+def happens(t):
+    """When it goes off, in words."""
+    w = t["when"]; boss = t["place"].get("boss")
+    if w["kind"] == "cue":
+        c = w["cue"]
+        if c["kind"] == "message": return quoted(c["text"])
+        if c["kind"] == "hit": return f"the attack {show(c['name'])}" + ("" if c["from"] == boss else f" of {show(c['from'])}")
+        who = "" if c["who"] == boss else show(c["who"]) + " "
+        if m := re.fullmatch(r'says(?: in (\w+))?, "(.+)"', c["text"]): return f"{who}says {quoted(m[2])}" + (f" in {show(m[1])}" if m[1] else "")
+        return quoted(f"{c['who']} {c['text']}")
+    if w["kind"] in ("chat", "line"):
+        s = simple(w["text"]) if w["regex"] else w["text"]
+        return f"the {'chat' if w['kind'] == 'chat' else 'log'} says " + (quoted(s) if s else f"something like {code(w['text']) if '|' not in w['text'] else show(w['text'])}")
+    if w["kind"] == "ability": return f"{'your ' if w['by'] else ''}{show(w['name'])} hits or heals"
+    whom = {"me": " on you", "tank": " on the tank", "healers": " on a healer"}.get(t.get("whom", {}).get("who"), "")
+    if w["kind"] == "buff": return f"the buff {show(w['spell'])}{whom}"
+    return f"{show(w['spell']) if w['spell'] else 'any death save'} keeps {whom[4:] or 'somebody'} alive"
+
+def gets(r):
+    """What the player sees and hears, in words."""
+    t = r["t"]; how = []; voice = t.get("voice") or t["words"]
+    if t.get("show", True): how.append("text")
+    if t.get("say", True): how.append("voice" if voice.strip().lower() == t["words"].strip().lower() else f"voice {quoted(voice)}")
+    if t.get("timer"): how.append("bar")
+    if t.get("sound"): how.append(f"sound {t['sound']}")
+    if t.get("early"): how.append(f"{quoted(t.get('early_words') or t['words'])} {t['early_secs']} s before the end")
+    if w := {"me": "only about you", "tank": "only about the tank", "healers": "only about healers"}.get(t.get("whom", {}).get("who")):
+        if t["when"]["kind"] not in ("buff", "save"): how.append(w)
+    if p := t.get("play"): how.append("for healers" if p["as"] == "healers" else f"for a {p['class']}")
+    return f"**{show(t['words'])}**<br>{', '.join(how) or 'nothing'}" + (f"<br>Note: {show(t['note'])}" if t.get("note") else "")
+
+def lasts(r):
+    s = r["t"].get("secs") or r.get("secs"); return "–" if not s else ("every " if r.get("every") else "") + span(s)
+
+def by(r): n = r.get("people", 1) - 1; return (show(r["by"]) if r.get("by") else "–") + (f"<br>and {n} more" if n > 0 else "")
+
+def anchor(heading): return re.sub(r"[^\w\- ]", "", re.sub(r"</?code>|&#\d+;", "", heading).lower()).replace(" ", "-")
+
+def page(whole):
+    """The library as a page to read. It has the same order as the tab in eq2cc: any boss, the classes, the zones."""
+    l = whole["triggers"]; at = lambda f: [r for r in l if f(r["t"]["place"])]; people = len({r["by"].lower() for r in l if r.get("by")}); s = lambda n, w: f"{n} {w}{'' if n == 1 else 's'}"
+    def rows(list_, zone=None):
+        first = "Boss | " if zone else ""; out = [f"| {first}When | You get | Time | By |", "|" + "---|" * (5 if zone else 4)]
+        for r in list_: out.append("| " + (f"{show(r['t']['place'].get('boss') or 'The whole zone')} | " if zone else "") + f"{happens(r['t'])} | {gets(r)} | {lasts(r)} | {by(r)} |")
+        return out + [""]
+    part = []; general = at(lambda p: p["in"] == "general")
+    if general: part.append(("Any boss", "Any boss", 2, rows(general), len(general)))
+    for c in sorted({r["t"]["place"]["class"] for r in l if r["t"]["place"]["in"] == "class"}):
+        x = at(lambda p: p["in"] == "class" and p["class"] == c); part.append(("Classes", c.capitalize() or "Any class", 3, rows(x), len(x)))
+    inside = lambda p: p["zones"] if p["in"] == "boss" else [p["zone"]] if p["in"] == "zone" else []
+    for z in sorted({z for r in l for z in inside(r["t"]["place"])}, key=str.lower):
+        x = sorted(at(lambda p: z in inside(p)), key=lambda r: r["t"]["place"].get("boss", "").lower()); part.append(("Zones", show(z), 3, rows(x, z), len(x)))
+    used = {}; body = []; index = {}; seen = set()
+    def head(level, text):
+        a = anchor(text); n = used.get(a, 0); used[a] = n + 1; body.extend([f"{'#' * level} {text}", ""]); return a + (f"-{n}" if n else "")
+    head(1, "All triggers"); body.clear()
+    for group, name, level, table_, n in part:
+        if level == 3 and group not in seen: head(2, group)
+        seen.add(group); index.setdefault(group, []).append(f"[{name}](#{head(level, name)}) {n}"); body += table_
+    made = f", from {s(people, 'player')}" if people else ""
+    out = ["<!-- The program writes this page from library.json. Changes made here are lost. -->", "# All triggers", "", f"**{s(len(l), 'trigger')}**{made}. To use them, open the tab **Library** in [eq2cc](https://github.com/DronaEQ2/eq2cc). [How to send in yours](README.md#send-in-yours)", ""]
+    out += [f"- {'' if g == 'Any boss' else f'**{g}:** '}" + " · ".join(v) for g, v in index.items()] + [""] * bool(index)
+    out += ["**Time** is how long the bar runs. With \"every\", it is how often it comes.", ""] + body
+    return "\n".join(out).rstrip() + "\n"
+
+
 # ---- The file ----
 
 def load(path):
@@ -315,6 +400,30 @@ def looked_at(issue):
     marks = [m[1] for c in pages(f"/issues/{issue}/comments") if c["user"]["login"] == BOT and (m := re.match(r"<!-- eq2cc:([0-9a-f]{16}) -->", c["body"]))]
     return marks[-1] if marks else None
 
+def save(whole, path):
+    """Writes the library, and the page beside it. Returns both names."""
+    if bad := wrong(whole): raise SystemExit("the library would be broken: " + "; ".join(bad[:5]))
+    names = path, os.path.join(os.path.dirname(path), "TRIGGERS.md")
+    for name, text in zip(names, (written(whole), page(whole))):
+        with open(name, "w", encoding="utf8", newline="\n") as f: f.write(text)
+    return names
+
+def upload(make, message, branch):
+    """Has the files made and uploads them. If something else came in between, it takes that and has them made again."""
+    git = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True, text=True)
+    for go in range(6):
+        names = make()
+        if not git("status", "--porcelain", "--", *names).stdout.strip(): return False
+        git("add", "--", *names); git("-c", f"user.name={BOT}", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com", "commit", "-m", message)
+        try: git("push", "origin", f"HEAD:{branch}"); return True
+        except subprocess.CalledProcessError as e:
+            if go == 5: raise SystemExit("could not be uploaded: " + e.stderr) from None
+            git("fetch", "origin", branch); git("reset", "--hard", "FETCH_HEAD")
+
+def fresh(event, path="library.json"):
+    """After every upload: somebody may have changed the library by hand."""
+    return "written" if upload(lambda: save(load(path), path)[1:], "The page says what is in the library", event["repository"]["default_branch"]) else "the same"
+
 def look(event, path="library.json"):
     issue = event["issue"]; n = issue["number"]; body = issue.get("body") or ""; today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     try: got = unpack(body)
@@ -344,19 +453,11 @@ def add(event, path="library.json"):
     nos = sorted({int(x) for x in re.findall(r"\d+", m[1] or "")}) or [i for i, r in enumerate(list_, 1) if isinstance(r, dict)]
     if odd := [i for i in nos if not 1 <= i <= len(list_) or isinstance(list_[i - 1], str)]: say(n, f"Nothing was added: number {', '.join(map(str, odd))} is not there or cannot be used."); return "no such number"
     if not nos: say(n, "None of them can be used."); return "none"
-    mine = sent_by(issue["user"]["login"]) | {n}; git = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True, text=True)
-    for go in range(6):
-        whole = clean(load(path)); today = datetime.datetime.now(datetime.timezone.utc).date().isoformat(); news = [put(whole["triggers"], list_[i - 1], nick, mine, n, today)[0] for i in nos]
-        if bad := wrong(whole): raise SystemExit("the library would be broken: " + "; ".join(bad[:5]))
-        with open(path, "w", encoding="utf8", newline="\n") as f: f.write(written(whole))
-        if not git("status", "--porcelain", "--", path).stdout.strip(): break
-        # No words of strangers in here: GitHub acts on some of them in the text of a commit.
-        git("add", "--", path); git("-c", f"user.name={BOT}", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com", "commit", "-m", f"Triggers of issue #{n}: {len(nos)}")
-        try: git("push", "origin", f"HEAD:{event['repository']['default_branch']}"); break
-        except subprocess.CalledProcessError as e:
-            # Something else came in between. Take that, and put these into it.
-            if go == 5: raise SystemExit("could not be uploaded: " + e.stderr) from None
-            git("fetch", "origin", event["repository"]["default_branch"]); git("reset", "--hard", "FETCH_HEAD")
+    mine = sent_by(issue["user"]["login"]) | {n}; news = []
+    def make():
+        whole = clean(load(path)); today = datetime.datetime.now(datetime.timezone.utc).date().isoformat(); news[:] = [put(whole["triggers"], list_[i - 1], nick, mine, n, today)[0] for i in nos]; return save(whole, path)
+    # No words of strangers in here: GitHub acts on some of them in the text of a commit.
+    upload(make, f"Triggers of issue #{n}: {len(nos)}", event["repository"]["default_branch"])
     left = [i for i, r in enumerate(list_, 1) if i not in nos]; many = len(nos) > 1
     say(n, f"{'These are' if many else 'This is'} in the library now: {', '.join(f'{i} ({NEWS[x].lower()})' for i, x in zip(nos, news))}." + (f" Not: {', '.join(map(str, left))}." if left else "") + " eq2cc shows it the next time it looks, at the latest after six hours, or with **Look again**. Thank you!")
     api("PATCH", f"/issues/{n}", {"state": "closed", "state_reason": "completed"}); return "added"
@@ -366,6 +467,6 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf8"); what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "file":
         w = clean(load(sys.argv[2])); bad = wrong(w); print("\n".join(bad) or f"fine: {len(w['triggers'])} triggers"); sys.exit(bool(bad))
-    if what not in ("look", "add"): sys.exit(__doc__)
+    if what not in ("page", "look", "add"): sys.exit(__doc__)
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf8") as f: event = json.load(f)
-    print({"look": look, "add": add}[what](event))
+    print({"page": fresh, "look": look, "add": add}[what](event))

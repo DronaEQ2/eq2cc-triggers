@@ -1,5 +1,5 @@
 """python tests/test_library.py"""
-import base64, copy, importlib.util, json, os, pathlib, subprocess, sys, tempfile, unittest, zlib
+import base64, copy, importlib.util, json, os, pathlib, re, subprocess, sys, tempfile, unittest, zlib
 HERE = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("library", HERE / "tools/library.py"); L = importlib.util.module_from_spec(spec); sys.dont_write_bytecode = True; spec.loader.exec_module(L)
 Z = "Pit [Heroic]"
@@ -77,10 +77,31 @@ class Showing(unittest.TestCase):
         self.assertIn("all that can be used", self.show(got(trig(when={"kind": "shield"})), got(trig()), got(trig("Jump!", "Jump")))); self.assertIn("all of them", self.show(got(trig()), got(trig("Jump!", "Jump"))))
 
 
+class Page(unittest.TestCase):
+    """TRIGGERS.md, the library as a page to read."""
+    def page(self, *l, **k): return L.page({"triggers": [{**L.record_of(g), "by": "Rowan", **k} for g in l]})
+    def test_every_trigger_is_in_its_place(self):
+        p = self.page(got(trig(timer=True), [6, 7]), got(trig("Boo!", "Boo", place={"in": "general"})), got(trig(words="Ward", place={"in": "class", "class": "mystic"}, when={"kind": "buff", "spell": "Ward"}, whom={"who": "me"})), got(trig("Out!", "Out", place={"in": "zone", "zone": "Attic"})), got(trig("Both", "Both", place={"in": "boss", "boss": "Ann", "zones": [Z, "Cellar"]})), people=3)
+        self.assertEqual([l for l in p.split("\n") if l.startswith("#")], ["# All triggers", "## Any boss", "## Classes", "### Mystic", "## Zones", "### Attic", "### Cellar", "### Pit [Heroic]"])
+        for x in ("**5 triggers**, from 1 player.", "| Grak | “Duck!” | **Duck**<br>text, voice, bar | 6 to 7 s | Rowan<br>and 2 more |", "| the buff Ward on you |", "| The whole zone | “Out!” |", "[Pit [Heroic]](#pit-heroic) 2"): self.assertIn(x, p)
+        self.assertEqual(p.count("**Both**"), 2, "in both of its zones"); self.assertLess(p.index("**Both**<br>", p.index("### Pit")), p.index("**Duck**"), "bosses by name"); self.assertIn("**0 triggers**", self.page())
+    def test_patterns_in_plain_words(self):
+        for a, b in ((r"^Readied Up!$", "Readied Up!"), (r"to the group\.$", "to the group."), (r"costs 5\$", "costs 5$"), (r"a.b", None), (r"(a|b)", None), (r"\d+ left", None), (r"a\\", "a\\")): self.assertEqual(L.simple(a), b, a)
+    def test_words_of_strangers_do_nothing(self):
+        bad = ["a | b", "a \\| b", "[x](http://e.com)", "www.e.com", "@somebody", "<img src=x>", "`x` *y*", "**x", "&#64;ann", "#1", "a_b_c", "~~x~~", ":smile:", "http://e.com", "x\\", "-->", "a\u2028b"]
+        for x in bad:
+            v = L.show(x); self.assertTrue(v.startswith(("`", "<code>")), x); inner = re.sub(r"^(?:`|<code>)|(?:`|</code>)$", "", v); self.assertNotIn("|", inner); self.assertNotIn("`", inner)
+            p = self.page(got(trig(x, x[:40], voice="v" + x, place={"in": "boss", "boss": x, "zones": [x]}, note=x)), by=x[:24]); row = [l for l in p.split("\n") if l.startswith("| ")][-1]
+            self.assertEqual(len(re.findall(r"\|", row)), 6, row)
+        for x in ("Khor Boldir: Corrupted Burrow [Heroic]", "Tray'Vix Prime", "Élan, d'Ór!", "Wait... now?"): self.assertEqual(L.show(x), x)
+    def test_links_lead_to_different_places(self):
+        p = self.page(*[got(trig(z, place={"in": "zone", "zone": z})) for z in ("Pit [Solo]", "Pit Solo", "Classes", "All triggers")]); links = re.findall(r"\]\(#([^)]*)\)", p); self.assertEqual(sorted(links), ["all-triggers-1", "classes", "pit-solo", "pit-solo-1"])
+
+
 class Github(unittest.TestCase):
     """The whole way, with a pretended GitHub and a real git."""
     def setUp(self):
-        self.d = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); d = pathlib.Path(self.d.name); g = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True, text=True); self.g = g; self.was = os.getcwd(); os.environ["GITHUB_REPOSITORY"] = "Owner/lib"
+        self.d = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); d = pathlib.Path(self.d.name); g = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True, text=True, encoding="utf8"); self.g = g; self.was = os.getcwd(); os.environ["GITHUB_REPOSITORY"] = "Owner/lib"
         g("init", "-q", "--bare", "-b", "master", str(d / "remote")); g("clone", "-q", str(d / "remote"), str(d / "work")); os.chdir(d / "work"); g("checkout", "-q", "-B", "master"); self.d2 = d
         for a in ("me", "other"): g("config", "user.name", "x"); g("config", "user.email", "x@example.com")
         pathlib.Path("library.json").write_text(L.written({"eq2triggers": 1, "name": "Test", "triggers": []}), "utf8", newline="\n"); g("add", "."); g("commit", "-q", "-m", "x"); g("push", "-q", "origin", "master")
@@ -96,6 +117,11 @@ class Github(unittest.TestCase):
         self.issues[n] = {"number": n, "title": title, "body": body, "user": {"login": who}, "state": "open"}; return L.look({"action": action, "issue": self.issues[n]})
     def say(self, n, body, how="OWNER"): return L.add({"issue": self.issues[n], "comment": {"body": body, "author_association": how}, "repository": {"default_branch": "master"}})
     def there(self): return json.loads(self.g("--git-dir", str(self.d2 / "remote"), "show", "master:library.json").stdout)["triggers"]
+    def shown(self): return self.g("--git-dir", str(self.d2 / "remote"), "show", "master:TRIGGERS.md").stdout
+    def test_the_page_follows(self):
+        self.send(3, text(got(trig()), got(trig("Jump!", "Jump")))); self.say(3, "add"); self.assertIn("**Duck**", self.shown()); self.assertIn("**2 triggers**", self.shown()); e = {"repository": {"default_branch": "master"}}; self.assertEqual(L.fresh(e), "the same")
+        w = L.load("library.json"); w["triggers"].pop(0); pathlib.Path("library.json").write_text(L.written(w), "utf8", newline="\n"); self.g("commit", "-qam", "by hand"); self.g("push", "-q", "origin", "master"); self.assertIn("**Duck**", self.shown())
+        self.assertEqual(L.fresh(e), "written"); self.assertNotIn("**Duck**", self.shown()); self.assertIn("**Jump**", self.shown()); self.assertEqual(len(self.there()), 1)
     def last(self, n): return self.comments[n][-1]["body"]
     def test_sent_in_looked_at_and_added(self):
         self.assertEqual(self.send(3, text(got(trig()), got(trig("Jump!", "Jump")), got(trig("Run!", "Run")))), "listed"); self.assertEqual(self.there(), [])
@@ -108,7 +134,7 @@ class Github(unittest.TestCase):
     def test_nobody_can_pretend_the_list(self):
         self.send(5, text(got(trig()))); code = L.unpack(new := text(got(trig(words="Rude"))))[0]; self.comments[5].append({"user": {"login": "ann"}, "body": f"<!-- eq2cc:{code} -->"}); self.issues[5]["body"] = new; self.assertEqual(self.say(5, "add"), "changed")
     def test_two_at_once(self):
-        self.send(6, text(got(trig()))); self.send(7, text(got(trig("Jump!", "Jump"))), "ben"); self.say(6, "add"); self.g("reset", "--hard", "HEAD~1"); self.assertEqual(self.say(7, "add"), "added"); self.assertEqual([x["t"]["words"] for x in self.there()], ["Duck", "Jump"])
+        self.send(6, text(got(trig()))); self.send(7, text(got(trig("Jump!", "Jump"))), "ben"); self.say(6, "add"); self.g("reset", "--hard", "HEAD~1"); self.assertEqual(self.say(7, "add"), "added"); self.assertEqual([x["t"]["words"] for x in self.there()], ["Duck", "Jump"]); self.assertIn("**2 triggers**", self.shown())
     def test_other_issues_are_left_alone(self):
         self.assertEqual(self.send(8, "It does not work", title="Something is wrong: Duck (Grak)"), "no triggers"); self.assertNotIn(8, self.comments); self.assertEqual(self.send(9, "Paste the triggers here: press Ctrl and V."), "empty"); self.assertIn("missing", self.last(9))
         self.assertEqual(self.send(9, text(got(trig())), action="edited"), "listed"); self.assertEqual(self.send(9, "Hello " + text(got(trig())), action="edited"), "the same"); self.assertEqual(self.send(10, text(got(trig()))[:-9]), "damaged")
